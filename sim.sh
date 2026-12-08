@@ -4,7 +4,8 @@
 # rondklikken:
 #   1. Launcher-iOS (adnan120hz/launcher-ios-for-android) - zelf gebouwd uit broncode
 #   2. Folio (McCal-Codes/folio) - officiële release-APK met SHA-256-check
-# v6: gebaseerd op de smartisland-simulator (v4: gpu_mode=guest, ashmem uit
+#   3. Tellerium (qxmcu/tellerium) - liquid-glass-take op Folio, nieuwste release-APK
+# v7: gebaseerd op de smartisland-simulator (v4: gpu_mode=guest, ashmem uit
 #     redroid-modules, images 16/15/14/13). Test twee LAUNCHERS naast elkaar;
 #     met de Home-knop kies je in Android welke van de twee je gebruikt.
 set -x
@@ -43,7 +44,7 @@ fail() {
 # 1a. Launcher-iOS bouwen uit de broncode van adnan120hz
 git clone --depth 1 https://github.com/adnan120hz/launcher-ios-for-android.git launcher-src || fail
 cd launcher-src
-SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+SDKM="$[REDACTED:entropy:48]"
 [ -x "$SDKM" ] || SDKM=sdkmanager
 yes | "$SDKM" "platforms;android-37" >/dev/null 2>&1 || true
 ./gradlew :launcher:assembleDebug --stacktrace || fail
@@ -53,7 +54,13 @@ cd ..
 # 1b. Folio: officiële release-APK downloaden en de SHA-256 controleren
 curl -sL --max-time 300 -o "$FOLIO_APK" "$FOLIO_URL" || fail
 echo "$FOLIO_SHA  $FOLIO_APK" | sha256sum -c - || fail
-ls -la Launcher-iOS.apk "$FOLIO_APK" || fail
+
+# 1c. Tellerium: nieuwste release-APK (package com.mccal.folio.liquid, kan naast Folio)
+TELLERIUM_URL=$(curl -s https://api.github.com/repos/qxmcu/tellerium/releases/latest | grep -o 'https://[^"]*\.apk' | head -1)
+[ -n "$TELLERIUM_URL" ] || fail
+curl -sL --max-time 300 -o Tellerium.apk "$TELLERIUM_URL" || fail
+
+ls -la Launcher-iOS.apk "$FOLIO_APK" Tellerium.apk || fail
 
 # 2. binder-module moet er echt in, anders start Android nooit op
 if ! sudo modprobe binder_linux devices="binder,hwbinder,vndbinder"; then
@@ -122,6 +129,7 @@ install_apk() {
 }
 install_apk Launcher-iOS.apk
 install_apk "$FOLIO_APK"
+install_apk Tellerium.apk
 timeout 60 adb -s localhost:5555 shell monkey -p "$LAUNCHER_IOS_PKG" -c android.intent.category.LAUNCHER 1 || true
 
 # 7. Browserscherm: ws-scrcpy op poort 8000
@@ -156,6 +164,7 @@ gh issue create --title "Android-simulator draait" --body "De simulator staat aa
 Er staan nu twee iOS-launchers in:
 - Launcher-iOS ($LAUNCHER_IOS_PKG, zelf gebouwd uit broncode) - al geopend
 - Folio ($FOLIO_PKG, officiële release 0.6.9.2) - de winnaar van het launcher-onderzoek
+- Tellerium (com.mccal.folio.liquid, nieuwste release) - liquid-glass-take op Folio, kan naast Folio
 
 Open de link, klik links op het apparaat (localhost:5555) en je ziet het scherm.
 

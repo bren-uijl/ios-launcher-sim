@@ -4,6 +4,7 @@ Publieke testomgeving om de twee launchers uit het launcher-onderzoek naast elka
 
 - **Launcher-iOS** (`net.adnan120hz.launcher`) - uit [adnan120hz/launcher-ios-for-android](https://github.com/adnan120hz/launcher-ios-for-android), elke run vers gebouwd uit de broncode
 - **Folio** (`com.mccal.folio`) - uit [McCal-Codes/folio](https://github.com/McCal-Codes/folio), de officiële release-APK (0.6.9.2) met SHA-256-check
+- **Tellerium** (`com.mccal.folio.liquid`) - uit [qxmcu/tellerium](https://github.com/qxmcu/tellerium), een liquid-glass-take op Folio, de nieuwste release-APK
 
 ## Hoe het werkt
 
