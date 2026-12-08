@@ -1,11 +1,12 @@
 #!/bin/bash
-# Draait de Launcher-iOS + Kamera-iOS APK's (uit adnan120hz/launcher-ios-for-android)
-# in Android-in-Docker op een GitHub-runner, met een browserscherm (ws-scrcpy)
-# eromheen zodat Bren kan rondklikken.
-# v5: gebaseerd op de smartisland-simulator (v4: gpu_mode=guest, ashmem uit
-#     redroid-modules, images 16/15/14/13). Nieuw: bouwt beide APK's zelf uit
-#     de broncode en installeert ze allebei, in plaats van een eigen release-APK
-#     te downloaden.
+# Draait de twee iOS-launchers uit het launcher-onderzoek in Android-in-Docker op
+# een GitHub-runner, met een browserscherm (ws-scrcpy) eromheen zodat Bren kan
+# rondklikken:
+#   1. Launcher-iOS (adnan120hz/launcher-ios-for-android) - zelf gebouwd uit broncode
+#   2. Folio (McCal-Codes/folio) - officiële release-APK met SHA-256-check
+# v6: gebaseerd op de smartisland-simulator (v4: gpu_mode=guest, ashmem uit
+#     redroid-modules, images 16/15/14/13). Test twee LAUNCHERS naast elkaar;
+#     met de Home-knop kies je in Android welke van de twee je gebruikt.
 set -x
 set -o pipefail
 cd "$GITHUB_WORKSPACE"
@@ -13,8 +14,11 @@ export PATH="$PATH:$ANDROID_HOME/platform-tools"
 exec > >(tee -a sim.log) 2>&1
 
 IMAGES="redroid/redroid:16.0.0-latest redroid/redroid:15.0.0-latest redroid/redroid:14.0.0-latest redroid/redroid:13.0.0-latest"
-LAUNCHER_PKG="net.adnan120hz.launcher"
-CAMERA_PKG="net.adnan120hz.camera26"
+LAUNCHER_IOS_PKG="net.adnan120hz.launcher"
+FOLIO_PKG="com.mccal.folio"
+FOLIO_APK="Folio-0.6.9.2.apk"
+FOLIO_SHA="879ee4d43163c33d8d6583ffcfa718fcf69a62b46c17665d5c9fe8481a3892e0"
+FOLIO_URL="https://github.com/McCal-Codes/folio/releases/download/v0.6.9.2/Folio-0.6.9.2.apk"
 
 diag() {
   echo "=== DIAGNOSTIEK ==="
@@ -36,17 +40,20 @@ fail() {
   exit 1
 }
 
-# 1. Beide APK's bouwen uit de broncode van adnan120hz
+# 1a. Launcher-iOS bouwen uit de broncode van adnan120hz
 git clone --depth 1 https://github.com/adnan120hz/launcher-ios-for-android.git launcher-src || fail
 cd launcher-src
 SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 [ -x "$SDKM" ] || SDKM=sdkmanager
 yes | "$SDKM" "platforms;android-37" >/dev/null 2>&1 || true
-./gradlew :launcher:assembleDebug :camera26:assembleDebug --stacktrace || fail
+./gradlew :launcher:assembleDebug --stacktrace || fail
 mv launcher/build/outputs/apk/debug/launcher-debug.apk ../Launcher-iOS.apk || fail
-mv camera26/build/outputs/apk/debug/camera26-debug.apk ../Kamera-iOS.apk || fail
 cd ..
-ls -la Launcher-iOS.apk Kamera-iOS.apk || fail
+
+# 1b. Folio: officiële release-APK downloaden en de SHA-256 controleren
+curl -sL --max-time 300 -o "$FOLIO_APK" "$FOLIO_URL" || fail
+echo "$FOLIO_SHA  $FOLIO_APK" | sha256sum -c - || fail
+ls -la Launcher-iOS.apk "$FOLIO_APK" || fail
 
 # 2. binder-module moet er echt in, anders start Android nooit op
 if ! sudo modprobe binder_linux devices="binder,hwbinder,vndbinder"; then
@@ -82,7 +89,7 @@ for IMG in $IMAGES; do
       "$IMG" \
       androidboot.redroid_width=720 androidboot.redroid_height=1600 \
       androidboot.redroid_dpi=320 androidboot.redroid_gpu_mode=guest; then
-    echo "docker run faalde voor $IMG"
+    echo "docker run faelde voor $IMG"
     continue
   fi
   for i in $(seq 1 50); do
@@ -104,7 +111,7 @@ echo "GEBOOT MET: $BOOTED"
 adb connect localhost:5555 || fail
 adb devices
 
-# 6. Beide APK's installeren; docker-fallback per APK
+# 6. Beide launchers installeren; docker-fallback per APK
 install_apk() {
   APK="$1"
   if ! timeout 300 adb -s localhost:5555 install -r -g "$APK"; then
@@ -114,8 +121,8 @@ install_apk() {
   fi
 }
 install_apk Launcher-iOS.apk
-install_apk Kamera-iOS.apk
-timeout 60 adb -s localhost:5555 shell monkey -p "$LAUNCHER_PKG" -c android.intent.category.LAUNCHER 1 || true
+install_apk "$FOLIO_APK"
+timeout 60 adb -s localhost:5555 shell monkey -p "$LAUNCHER_IOS_PKG" -c android.intent.category.LAUNCHER 1 || true
 
 # 7. Browserscherm: ws-scrcpy op poort 8000
 git clone --depth 1 https://github.com/NetrisTV/ws-scrcpy.git || fail
@@ -146,13 +153,13 @@ echo "### 🔗 Android-simulator: $URL" >> "$GITHUB_STEP_SUMMARY"
 echo "SIMULATOR-DRAAIT $URL"
 gh issue create --title "Android-simulator draait" --body "De simulator staat aan: $URL (Android-image: $BOOTED)
 
-Er draaien nu twee apps in:
-- Launcher-iOS ($LAUNCHER_PKG) - de iOS-stijl launcher (al geopend)
-- Kamera-iOS ($CAMERA_PKG) - de iOS 26-stijl camera (open via het camera-icoon op het beginscherm)
+Er staan nu twee iOS-launchers in:
+- Launcher-iOS ($LAUNCHER_IOS_PKG, zelf gebouwd uit broncode) - al geopend
+- Folio ($FOLIO_PKG, officiële release 0.6.9.2) - de winnaar van het launcher-onderzoek
 
 Open de link, klik links op het apparaat (localhost:5555) en je ziet het scherm.
 
-- Wil je de launcher als echte launcher testen: druk op Home en kies Launcher iOS als standaard.
+- Wisselen tussen de launchers: druk op Home en kies; met 'Altijd' stel je er een in als standaard (in Instellingen > Apps > Standaard-apps > Home-app kun je dat weer ongedaan maken).
 - Stoppen: annuleer de run in het Actions-tabblad (of tegen Vibe zeggen).
 - De link werkt tot de run stopt (max 6 uur).
 - Let op: de link is niet beveiligd met een wachtwoord, deel hem dus niet. Log nergens in met persoonlijke accounts." || true
