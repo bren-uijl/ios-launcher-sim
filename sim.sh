@@ -50,7 +50,13 @@ cd launcher-src
 SDKM="$[REDACTED:entropy:48]"
 [ -x "$SDKM" ] || SDKM=sdkmanager
 yes | "$SDKM" "platforms;android-37" >/dev/null 2>&1 || true
-./gradlew :launcher:assembleDebug --stacktrace || fail
+GRADLE_OK=""
+for i in 1 2 3 4; do
+  if ./gradlew :launcher:assembleDebug --stacktrace; then GRADLE_OK=1; break; fi
+  echo "gradle-poging $i faalde (bv. Maven 429), over 60s opnieuw..."
+  sleep 60
+done
+[ -n "$GRADLE_OK" ] || fail
 mv launcher/build/outputs/apk/debug/launcher-debug.apk ../Launcher-iOS.apk || fail
 cd ..
 
