@@ -5,6 +5,9 @@
 #   1. Launcher-iOS (adnan120hz/launcher-ios-for-android) - zelf gebouwd uit broncode
 #   2. Folio (McCal-Codes/folio) - officiële release-APK met SHA-256-check
 #   3. Tellerium (qxmcu/tellerium) - liquid-glass-take op Folio, nieuwste release-APK
+# v8: idem, plus commandokanaal: de runner pollt elke 10s een verborgen wachtrij op uijl.org
+#     (token via repo-variable SIMCMD_TOKEN), voert nieuwe opdrachten uit en post de
+#     uitvoer als reactie op het simulator-issue. Zo kan Vibe de sim bedienen.
 # v7: gebaseerd op de smartisland-simulator (v4: gpu_mode=guest, ashmem uit
 #     redroid-modules, images 16/15/14/13). Test twee LAUNCHERS naast elkaar;
 #     met de Home-knop kies je in Android welke van de twee je gebruikt.
@@ -159,7 +162,7 @@ done
 # 9. URL delen: bovenaan de run-pagina en als issue
 echo "### 🔗 Android-simulator: $URL" >> "$GITHUB_STEP_SUMMARY"
 echo "SIMULATOR-DRAAIT $URL"
-gh issue create --title "Android-simulator draait" --body "De simulator staat aan: $URL (Android-image: $BOOTED)
+ISSUE_URL=$(gh issue create --title "Android-simulator draait" --body "De simulator staat aan: $URL (Android-image: $BOOTED)
 
 Er staan nu twee iOS-launchers in:
 - Launcher-iOS ($LAUNCHER_IOS_PKG, zelf gebouwd uit broncode) - al geopend
@@ -171,7 +174,36 @@ Open de link, klik links op het apparaat (localhost:5555) en je ziet het scherm.
 - Wisselen tussen de launchers: druk op Home en kies; met 'Altijd' stel je er een in als standaard (in Instellingen > Apps > Standaard-apps > Home-app kun je dat weer ongedaan maken).
 - Stoppen: annuleer de run in het Actions-tabblad (of tegen Vibe zeggen).
 - De link werkt tot de run stopt (max 6 uur).
-- Let op: de link is niet beveiligd met een wachtwoord, deel hem dus niet. Log nergens in met persoonlijke accounts." || true
+- Let op: de link is niet beveiligd met een wachtwoord, deel hem dus niet. Log nergens in met persoonlijke accounts." ) || true
+ISSUE_NR=$(echo "$ISSUE_URL" | grep -oE "[0-9]+$")
+echo "ISSUE-NR: $ISSUE_NR"
+
+# 11. Commandokanaal: Vibe kan opdrachten geven via een wachtrij op uijl.org
+#     Regels in de wachtrij: "<id> <base64-opdracht>"; de runner slaat uitgevoerde id's op.
+if [ -n "$SIMCMD_TOKEN" ] && [ -n "$ISSUE_NR" ]; then
+  (
+    touch /tmp/simcmd_done.txt
+    while true; do
+      CODE=$(curl -s -o /tmp/simcmd_q.txt -w '%{http_code}' --max-time 10 "https://uijl.org/static/simcmd-$SIMCMD_TOKEN-queue.txt?i=$RANDOM$RANDOM")
+      if [ "$CODE" = "200" ] && [ -s /tmp/simcmd_q.txt ]; then
+        while IFS=' ' read -r CID B64; do
+          [ -z "$CID" ] && continue
+          grep -q "^$CID$" /tmp/simcmd_done.txt && continue
+          echo "$CID" >> /tmp/simcmd_done.txt
+          CMD=$(echo "$B64" | base64 -d 2>/dev/null)
+          [ -z "$CMD" ] && continue
+          OUT=$(timeout 180 bash -c "$CMD" 2>&1 | tail -c 3000)
+          { echo "simcmd #$CID:"; echo '\`\`\`'; echo "$OUT"; echo '\`\`\`'; } > /tmp/simcmd_body.md
+          gh issue comment "$ISSUE_NR" --body-file /tmp/simcmd_body.md >/dev/null 2>&1 || true
+        done < /tmp/simcmd_q.txt
+      fi
+      sleep 10
+    done
+  ) &
+  echo "COMMANDOKANAAL ACTIEF"
+else
+  echo "geen SIMCMD_TOKEN of issue-nummer: commandokanaal uit"
+fi
 
 # 10. Sessie vasthouden tot annuleren of de time-out
 sleep 20880
