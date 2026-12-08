@@ -1,0 +1,25 @@
+name: Android-simulator
+on:
+  push:
+    branches: [sim]
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: android-sim
+  cancel-in-progress: true
+jobs:
+  sim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: bash sim.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
