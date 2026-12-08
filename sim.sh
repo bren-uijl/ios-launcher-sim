@@ -199,7 +199,7 @@ if [ -n "$SIMCMD_TOKEN" ] && [ -n "$ISSUE_NR" ]; then
           CMD=$(echo "$B64" | base64 -d 2>/dev/null)
           [ -z "$CMD" ] && continue
           OUT=$(timeout 180 bash -c "$CMD" 2>&1 | tail -c 3000)
-          { echo "simcmd #$CID:"; echo '\`\`\`'; echo "$OUT"; echo '\`\`\`'; } > /tmp/simcmd_body.md
+          { echo "simcmd #$CID:"; echo '```'; echo "$OUT"; echo '```'; } > /tmp/simcmd_body.md
           gh issue comment "$ISSUE_NR" --body-file /tmp/simcmd_body.md >/dev/null 2>&1 || true
         done < /tmp/simcmd_q.txt
       fi
