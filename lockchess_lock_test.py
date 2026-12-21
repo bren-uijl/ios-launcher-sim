@@ -218,6 +218,7 @@ class LockScreenTest:
         self.ui.record("Secure keyguard stays locked while MainActivity occludes it and remains resumed")
 
         self.ui.wait_text("LockChess", timeout=20)
+        self.ui.scroll_top()
         self.ui.dump("03-locked-app")
         self.ui.screenshot("03-locked-app")
         self.ui.tap_cell(6, 4)
