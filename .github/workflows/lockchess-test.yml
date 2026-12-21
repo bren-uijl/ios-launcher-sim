@@ -152,7 +152,18 @@ jobs:
           fi
           echo "${BOOTED}" | tee test-results/boot-image.txt
           timeout 30 adb connect localhost:5555
-          timeout 90 adb wait-for-device
+          timeout 90 adb -s localhost:5555 wait-for-device
+          mkdir -p test-results
+          timeout 20 adb -s localhost:5555 shell locksettings set-disabled false > test-results/locksettings-setup.txt
+          LOCK_PIN="$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')"
+          if ! timeout 30 adb -s localhost:5555 shell locksettings set-pin "${LOCK_PIN}" >/dev/null 2>&1; then
+            unset LOCK_PIN
+            echo "Could not configure the disposable emulator PIN" >&2
+            exit 1
+          fi
+          unset LOCK_PIN
+          timeout 20 adb -s localhost:5555 shell locksettings get-disabled | tee -a test-results/locksettings-setup.txt
+          test "$(adb -s localhost:5555 shell locksettings get-disabled | tr -d '\r')" = "false"
           timeout 20 adb -s localhost:5555 shell settings put global window_animation_scale 0
           timeout 20 adb -s localhost:5555 shell settings put global transition_animation_scale 0
           timeout 20 adb -s localhost:5555 shell settings put global animator_duration_scale 0
