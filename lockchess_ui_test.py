@@ -6,6 +6,8 @@ import sys
 import time
 import traceback
 import xml.etree.ElementTree as ET
+from collections import Counter
+from itertools import combinations
 from pathlib import Path
 
 BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
@@ -189,26 +191,19 @@ class LockChessUI:
             if box is None:
                 continue
             width, height = box[2] - box[0], box[3] - box[1]
-            if 40 <= width <= 250 and 40 <= height <= 250 and abs(width - height) <= 3:
+            # Compose distributes rounding leftovers to the last row/column,
+            # so edge cells can be 96 px while the other cells are 84 px.
+            if 40 <= width <= 250 and 40 <= height <= 250 and abs(width - height) <= 24:
                 candidates[box] = node
-        values = list(candidates)
-        for seed in values:
-            seed_width = seed[2] - seed[0]
-            seed_height = seed[3] - seed[1]
-            group = [
-                box for box in values
-                if abs((box[2] - box[0]) - seed_width) <= 2
-                and abs((box[3] - box[1]) - seed_height) <= 2
-            ]
-            if len(group) != 64:
-                continue
-            xs = sorted({box[0] for box in group})
-            ys = sorted({box[1] for box in group})
-            if len(xs) != 8 or len(ys) != 8:
-                continue
-            if {(box[0], box[1]) for box in group} != {(x, y) for x in xs for y in ys}:
-                continue
-            return sorted(group, key=lambda box: (box[1], box[0]))
+        by_origin = {(box[0], box[1]): box for box in candidates}
+        x_counts = Counter(box[0] for box in candidates)
+        y_counts = Counter(box[1] for box in candidates)
+        xs = sorted(x for x, count in x_counts.items() if count >= 8)
+        ys = sorted(y for y, count in y_counts.items() if count >= 8)
+        for x_choice in combinations(xs, 8):
+            for y_choice in combinations(ys, 8):
+                if all((x, y) in by_origin for x in x_choice for y in y_choice):
+                    return [by_origin[(x, y)] for y in y_choice for x in x_choice]
         summary = [
             {"bounds": box, "text": node_text(node)}
             for box, node in list(candidates.items())[:100]

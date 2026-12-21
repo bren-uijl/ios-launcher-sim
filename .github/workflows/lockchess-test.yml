@@ -72,7 +72,7 @@ jobs:
       - name: Boot redroid and install LockChess
         run: |
           set -euo pipefail
-          IMAGES="redroid/redroid:16.0.0-latest redroid/redroid:15.0.0-latest redroid/redroid:14.0.0-latest redroid/redroid:13.0.0-latest"
+          IMAGES="redroid/redroid:15.0.0-latest redroid/redroid:16.0.0-latest redroid/redroid:14.0.0-latest redroid/redroid:13.0.0-latest"
           BOOTED=""
           for IMG in ${IMAGES}; do
             echo "=== Trying ${IMG} ==="
