@@ -7,8 +7,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: lockchess-sim
-  cancel-in-progress: false
+  group: lockchess-sim-isolated
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -20,12 +20,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check ADB and Docker
+      - name: Check ADB
         run: |
           set -euo pipefail
-          echo "${ANDROID_HOME}/platform-tools" >> "${GITHUB_PATH}"
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          if [ -n "${ANDROID_HOME:-}" ]; then
+            echo "${ANDROID_HOME}/platform-tools" >> "${GITHUB_PATH}"
+          fi
+          command -v adb
           adb version
-          docker version --format '{{.Server.Version}}'
+
+      - name: Check Docker
+        run: |
+          set -euo pipefail
+          command -v docker
+          docker version
+          docker info --format 'Server={{.ServerVersion}}'
 
       - name: Download and verify the prerelease APK
         run: |
@@ -86,20 +97,20 @@ jobs:
             exit 1
           fi
           echo "${BOOTED}" | tee test-results/boot-image.txt
-          adb connect localhost:5555
+          timeout 30 adb connect localhost:5555
           timeout 90 adb wait-for-device
-          adb -s localhost:5555 shell settings put global window_animation_scale 0
-          adb -s localhost:5555 shell settings put global transition_animation_scale 0
-          adb -s localhost:5555 shell settings put global animator_duration_scale 0
-          adb -s localhost:5555 install -r -g LockChess.apk
-          adb -s localhost:5555 shell dumpsys package org.uijl.lockchess > test-results/package.txt
+          timeout 20 adb -s localhost:5555 shell settings put global window_animation_scale 0
+          timeout 20 adb -s localhost:5555 shell settings put global transition_animation_scale 0
+          timeout 20 adb -s localhost:5555 shell settings put global animator_duration_scale 0
+          timeout 300 adb -s localhost:5555 install -r -g LockChess.apk
+          timeout 30 adb -s localhost:5555 shell dumpsys package org.uijl.lockchess > test-results/package.txt
           grep -q 'versionName=0.1.0' test-results/package.txt
           grep -q 'versionCode=1' test-results/package.txt
           if grep -Eq 'android.permission.INTERNET|android.permission.(ACCESS|CHANGE)_.*NETWORK|android.permission.CHANGE_WIFI_STATE' test-results/package.txt; then
             echo "Forbidden network permission found on the emulator"
             exit 1
           fi
-          adb -s localhost:5555 shell am start -W -n org.uijl.lockchess/.ui.MainActivity
+          timeout 60 adb -s localhost:5555 shell am start -W -n org.uijl.lockchess/.ui.MainActivity
 
       - name: Run offline UI regression tests
         run: python3 lockchess_ui_test.py --serial localhost:5555 --results test-results
@@ -108,8 +119,9 @@ jobs:
         if: always()
         run: |
           mkdir -p test-results
-          docker logs redroid > test-results/redroid.log 2>&1 || true
-          adb -s localhost:5555 logcat -d > test-results/logcat.txt 2>&1 || true
+          timeout 20 docker logs redroid > test-results/redroid.log 2>&1 || true
+          timeout 20 adb -s localhost:5555 logcat -d > test-results/logcat.txt 2>&1 || true
+          timeout 10 adb kill-server >/dev/null 2>&1 || true
 
       - name: Upload test evidence
         if: always()
