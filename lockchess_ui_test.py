@@ -145,8 +145,29 @@ class LockChessUI:
         for _ in range(4):
             self.swipe(toward_bottom=False)
 
+    def visible_bounds(self, node, parent):
+        box = bounds(node)
+        if box is None:
+            return None
+        visible = [box[0], box[1], box[2], box[3]]
+        current = node
+        while current is not None:
+            ancestor_box = bounds(current)
+            if ancestor_box is not None:
+                visible[0] = max(visible[0], ancestor_box[0])
+                visible[1] = max(visible[1], ancestor_box[1])
+                visible[2] = min(visible[2], ancestor_box[2])
+                visible[3] = min(visible[3], ancestor_box[3])
+            current = parent.get(current)
+        visible[0] = max(visible[0], 0)
+        visible[1] = max(visible[1], 70)
+        visible[2] = min(visible[2], self.width)
+        visible[3] = min(visible[3], self.height - 20)
+        if visible[2] - visible[0] < 8 or visible[3] - visible[1] < 8:
+            return None
+        return tuple(visible)
+
     def click_text(self, text):
-        parent = {}
         for attempt in range(7):
             root = self.dump()
             parent = {child: node for node in root.iter() for child in node}
@@ -160,11 +181,13 @@ class LockChessUI:
                         and current.attrib.get("enabled") != "false"
                         and box is not None
                     ):
-                        x, y = center(box)
-                        if 0 <= x < self.width and 70 <= y < self.height - 20:
+                        visible = self.visible_bounds(current, parent)
+                        if visible is not None:
+                            x, y = center(visible)
                             self.shell("input", "tap", str(x), str(y))
                             time.sleep(0.8)
                             return
+                        _, y = center(box)
                         self.swipe(toward_bottom=y >= self.height / 2)
                         break
                     current = parent.get(current)
