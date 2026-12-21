@@ -20,14 +20,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check ADB
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install and check ADB
         run: |
           set -euo pipefail
-          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
-          if [ -n "${ANDROID_HOME:-}" ]; then
-            echo "${ANDROID_HOME}/platform-tools" >> "${GITHUB_PATH}"
-          fi
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools"
+          echo "${ANDROID_HOME}/platform-tools" >> "${GITHUB_PATH}"
+          export PATH="${ANDROID_HOME}/platform-tools:${PATH}"
           command -v adb
           adb version
 
