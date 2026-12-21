@@ -132,6 +132,12 @@ class LockChessUI:
     def wait_text(self, text, timeout=25):
         return self.wait_for(lambda root: any(text in value for value in self.texts(root)), repr(text), timeout)
 
+    def wait_message(self, text, timeout=25):
+        # Compose removes off-screen semantics from the hierarchy. Return to
+        # the top before asserting the status message below the app bar.
+        self.scroll_top()
+        return self.wait_text(text, timeout)
+
     def swipe(self, toward_bottom):
         x = self.width // 2
         if toward_bottom:
@@ -307,7 +313,7 @@ class LockChessUI:
         self.tap_cell(6, 4)
         self.screenshot("02-e2-selected")
         self.tap_cell(4, 4)
-        self.wait_text("Zet gespeeld: e4")
+        self.wait_message("Zet gespeeld: e4")
         self.wait_san(["e4"])
         self.screenshot("03-e4")
         self.assert_piece(3, 3, True, "e4 after automatic black flip")
@@ -315,7 +321,7 @@ class LockChessUI:
         self.record("Legal tap-to-move updates SAN and automatically flips the board")
 
         self.click_text("Zet terug")
-        self.wait_text("Laatste halve zet teruggezet")
+        self.wait_message("Laatste halve zet teruggezet")
         self.wait_text("Nog geen zetten")
         self.scroll_top()
         self.assert_piece(6, 4, True, "e2 restored by undo")
@@ -324,17 +330,17 @@ class LockChessUI:
 
         self.tap_cell(6, 4)
         self.tap_cell(4, 4)
-        self.wait_text("Zet gespeeld: e4")
+        self.wait_message("Zet gespeeld: e4")
         self.tap_cell(6, 3)
         self.screenshot("04-e7-selected")
         self.tap_cell(4, 3)
-        self.wait_text("Zet gespeeld: e5")
+        self.wait_message("Zet gespeeld: e5")
         self.wait_san(["e4", "e5"])
         self.screenshot("05-e4-e5")
         self.record("Two human players can make consecutive pass-and-play moves")
 
         self.click_text("Zet terug")
-        self.wait_text("Laatste halve zet teruggezet")
+        self.wait_message("Laatste halve zet teruggezet")
         self.wait_san(["e4"], ["e5"])
         self.scroll_top()
         self.assert_piece(3, 3, True, "e4 retained after one-ply undo")
@@ -343,10 +349,10 @@ class LockChessUI:
         self.record("Undo removes exactly one half-move, not the whole move pair")
 
         self.click_text("Zet terug")
-        self.wait_text("Laatste halve zet teruggezet")
+        self.wait_message("Laatste halve zet teruggezet")
         self.wait_text("Nog geen zetten")
         self.click_text("1 min")
-        self.wait_text("Nieuw spel gestart")
+        self.wait_message("Nieuw spel gestart")
         time.sleep(3.2)
         root = self.dump("06-clock")
         clock_values = []
@@ -362,11 +368,11 @@ class LockChessUI:
         self.scroll_top()
         self.tap_cell(6, 4)
         self.tap_cell(4, 4)
-        self.wait_text("Zet gespeeld: e4")
+        self.wait_message("Zet gespeeld: e4")
         self.click_text("Opslaan")
-        self.wait_text("Spel opgeslagen")
+        self.wait_message("Spel opgeslagen")
         self.click_text("Herstellen")
-        self.wait_text("Spel hersteld; alle zetten en SAN zijn geverifieerd")
+        self.wait_message("Spel hersteld; alle zetten en SAN zijn geverifieerd")
         self.wait_san(["e4"])
         self.screenshot("07-restored")
         self.record("Save and verified restore preserve the released game state")
@@ -374,7 +380,7 @@ class LockChessUI:
         self.click_text("Opgeven")
         self.wait_text("Welke speler geeft op?")
         self.click_text("Wit")
-        self.wait_text("Wit geeft op")
+        self.wait_message("Wit geeft op")
         root = self.dump("08-resigned")
         parent = {child: node for node in root.iter() for child in node}
         undo_nodes = [node for node in self.nodes(root) if node_text(node) == "Zet terug"]
@@ -384,7 +390,7 @@ class LockChessUI:
         self.record("Resignation ends the game and disables undo")
 
         self.click_text("Zonder klok")
-        self.wait_text("Nieuw spel gestart")
+        self.wait_message("Nieuw spel gestart")
         self.wait_text("∞")
         self.record("The untimed preset starts another fresh offline game")
         self.record("ALL LOCKCHESS SIMULATOR TESTS PASSED")
