@@ -1,0 +1,133 @@
+name: LockChess simulator test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lockchess-sim
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      APK_URL: https://github.com/bren-uijl/lockchess/releases/download/v0.1.0-pre.1/lockchess-0.1.0-pre.1.apk
+      APK_SHA256: c1a1cc71d48af92cc8821e2780970c62712bf61730deb2bda033d681cee5f618
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check ADB and Docker
+        run: |
+          set -euo pipefail
+          echo "${ANDROID_HOME}/platform-tools" >> "${GITHUB_PATH}"
+          adb version
+          docker version --format '{{.Server.Version}}'
+
+      - name: Download and verify the prerelease APK
+        run: |
+          set -euo pipefail
+          mkdir -p test-results
+          curl -fL --retry 3 --max-time 300 -o LockChess.apk "${APK_URL}"
+          echo "${APK_SHA256}  LockChess.apk" | sha256sum -c -
+          sha256sum LockChess.apk | tee test-results/apk-sha256.txt
+
+      - name: Prepare binder and ashmem
+        run: |
+          set -euo pipefail
+          if ! sudo modprobe binder_linux devices="binder,hwbinder,vndbinder"; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || true
+            sudo modprobe binder_linux devices="binder,hwbinder,vndbinder"
+          fi
+          if ! sudo modprobe ashmem_linux 2>/dev/null; then
+            sudo apt-get install -y -qq "linux-headers-$(uname -r)" git kmod make gcc >/dev/null 2>&1 || true
+            rm -rf redroid-modules
+            git clone --depth 1 https://github.com/remote-android/redroid-modules.git || true
+            if [ -d redroid-modules ]; then
+              (cd redroid-modules && sudo make install >/dev/null 2>&1) || true
+            fi
+            sudo modprobe ashmem_linux 2>/dev/null || true
+          fi
+
+      - name: Boot redroid and install LockChess
+        run: |
+          set -euo pipefail
+          IMAGES="redroid/redroid:16.0.0-latest redroid/redroid:15.0.0-latest redroid/redroid:14.0.0-latest redroid/redroid:13.0.0-latest"
+          BOOTED=""
+          for IMG in ${IMAGES}; do
+            echo "=== Trying ${IMG} ==="
+            docker rm -f redroid >/dev/null 2>&1 || true
+            adb disconnect localhost:5555 >/dev/null 2>&1 || true
+            if ! docker run -d --privileged --security-opt apparmor:unconfined --name redroid -p 5555:5555 \
+                "${IMG}" \
+                androidboot.redroid_width=720 androidboot.redroid_height=1600 \
+                androidboot.redroid_dpi=320 androidboot.redroid_gpu_mode=guest; then
+              continue
+            fi
+            for i in $(seq 1 36); do
+              BOOT=$(timeout 15 docker exec redroid /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [ "${BOOT}" = "1" ]; then
+                BOOTED="${IMG}"
+                break
+              fi
+              sleep 10
+            done
+            if [ -n "${BOOTED}" ]; then
+              break
+            fi
+            docker logs redroid --tail 60 > "test-results/boot-failure-${IMG##*:}.log" 2>&1 || true
+          done
+          if [ -z "${BOOTED}" ]; then
+            echo "No redroid image completed boot"
+            exit 1
+          fi
+          echo "${BOOTED}" | tee test-results/boot-image.txt
+          adb connect localhost:5555
+          timeout 90 adb wait-for-device
+          adb -s localhost:5555 shell settings put global window_animation_scale 0
+          adb -s localhost:5555 shell settings put global transition_animation_scale 0
+          adb -s localhost:5555 shell settings put global animator_duration_scale 0
+          adb -s localhost:5555 install -r -g LockChess.apk
+          adb -s localhost:5555 shell dumpsys package org.uijl.lockchess > test-results/package.txt
+          grep -q 'versionName=0.1.0' test-results/package.txt
+          grep -q 'versionCode=1' test-results/package.txt
+          if grep -Eq 'android.permission.INTERNET|android.permission.(ACCESS|CHANGE)_.*NETWORK|android.permission.CHANGE_WIFI_STATE' test-results/package.txt; then
+            echo "Forbidden network permission found on the emulator"
+            exit 1
+          fi
+          adb -s localhost:5555 shell am start -W -n org.uijl.lockchess/.ui.MainActivity
+
+      - name: Run offline UI regression tests
+        run: python3 lockchess_ui_test.py --serial localhost:5555 --results test-results
+
+      - name: Collect emulator diagnostics
+        if: always()
+        run: |
+          mkdir -p test-results
+          docker logs redroid > test-results/redroid.log 2>&1 || true
+          adb -s localhost:5555 logcat -d > test-results/logcat.txt 2>&1 || true
+
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lockchess-simulator-results
+          path: test-results
+          if-no-files-found: error
+
+      - name: Summarize result
+        if: always()
+        run: |
+          {
+            echo "### LockChess simulator test"
+            echo "Tested artifact: ${APK_URL}"
+            if [ -f test-results/results.txt ]; then
+              cat test-results/results.txt
+            else
+              echo "The UI test did not complete. See the job log and uploaded diagnostics."
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
