@@ -50,6 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p probe-results
+          adb disconnect localhost:5555 >/dev/null 2>&1 || true
+          docker rm -f redroid >/dev/null 2>&1 || true
           docker run -d --privileged --security-opt apparmor:unconfined --name redroid -p 5555:5555 \
             redroid/redroid:15.0.0-latest \
             androidboot.redroid_width=720 androidboot.redroid_height=1600 \
@@ -63,7 +65,9 @@ jobs:
           done
           test "$(docker exec redroid /system/bin/getprop sys.boot_completed | tr -d '\r')" = "1"
           timeout 30 adb connect localhost:5555
-          timeout 90 adb wait-for-device
+          adb devices -l > probe-results/adb-devices.txt 2>&1 || true
+          timeout 90 adb -s localhost:5555 wait-for-device
+          docker logs redroid > probe-results/redroid.log 2>&1 || true
 
       - name: Probe lock settings and secure keyguard
         run: |
