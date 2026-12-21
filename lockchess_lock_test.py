@@ -17,6 +17,11 @@ def last_bool(text, key):
     return values[-1] == "true" if values else None
 
 
+def last_token(text, key):
+    values = re.findall(r"\b" + re.escape(key) + r"\s*=\s*([A-Za-z0-9_]+)", text)
+    return values[-1] if values else None
+
+
 class LockScreenTest:
     def __init__(self, serial, results):
         self.ui = LockChessUI(serial, results)
@@ -43,25 +48,68 @@ class LockScreenTest:
         except Exception as error:
             (self.results / f"{label}-screenshot-error.txt").write_text(str(error), encoding="utf-8")
 
-        policy = captured["window-policy"] + "\n" + captured["window"]
+        policy = captured["window-policy"] + "\n" + captured["window"] + "\n" + captured["activities"]
         power = captured["power"]
         display = captured["display"]
+        window = captured["window"]
+        delegate_match = re.search(
+            r"KeyguardServiceDelegate\s*\n(.*?)(?=\n\s*KeyguardStateMonitor|\Z)",
+            policy,
+            re.DOTALL,
+        )
+        delegate = delegate_match.group(1) if delegate_match else ""
+        showing = last_bool(delegate, "showing")
+        if showing is None:
+            showing = last_bool(policy, "mKeyguardShowing")
+        if showing is None:
+            showing = last_bool(policy, "isKeyguardShowing")
+        occluded = last_bool(delegate, "occluded")
+        if occluded is None:
+            occluded = last_bool(policy, "mKeyguardOccluded")
+        secure = last_bool(delegate, "secure")
+        if secure is None:
+            secure = last_bool(policy, "mKeyguardSecure")
+        screen_state = last_token(delegate, "screenState")
+        interactive_state = last_token(delegate, "interactiveState")
+
         screen_on = last_bool(power, "mScreenOn")
         suspend_blocker = last_bool(power, "mHoldingDisplaySuspendBlocker")
-        display_states = re.findall(r"\bstate=(ON|OFF|DOZE|DOZE_SUSPEND|UNKNOWN)\b", display)
+        window_awake = last_bool(window, "mAwake")
+        screen_fully = last_bool(window, "mScreenOnFully")
+        display_state = (
+            last_token(display, "mScreenState")
+            or last_token(display, "mActualState")
+            or last_token(display, "Display State")
+        )
+        display_states = [
+            value.upper()
+            for value in re.findall(
+                r"(?i)\b[a-z0-9_]*state\s*=\s*(ON|OFF|DOZE|DOZE_SUSPEND|UNKNOWN)\b",
+                display + "\n" + window,
+            )
+        ]
         if screen_on is not None:
             display_on = screen_on
+        elif screen_state is not None:
+            display_on = screen_state == "SCREEN_STATE_ON" and interactive_state in (
+                None,
+                "INTERACTIVE_STATE_AWAKE",
+            )
+        elif window_awake is not None or screen_fully is not None:
+            display_on = window_awake is True and screen_fully is True
+        elif display_state is not None:
+            display_on = display_state == "ON"
         elif display_states:
             display_on = display_states[-1] == "ON"
         else:
             display_on = suspend_blocker is True
-        showing = last_bool(policy, "mKeyguardShowing")
-        occluded = last_bool(policy, "mKeyguardOccluded")
-        secure = last_bool(policy, "mKeyguardSecure")
         summary = (
             f"{label}: display_on={display_on}, mScreenOn={screen_on}, "
-            f"display_states={display_states}, suspend_blocker={suspend_blocker}, "
-            f"keyguard_showing={showing}, keyguard_occluded={occluded}, keyguard_secure={secure}"
+            f"screenState={screen_state}, interactiveState={interactive_state}, "
+            f"displayState={display_state}, display_states={display_states}, "
+            f"window_awake={window_awake}, screen_fully={screen_fully}, "
+            f"suspend_blocker={suspend_blocker}, keyguard_showing={showing}, "
+            f"keyguard_occluded={occluded}, keyguard_secure={secure}"
         )
         self.summaries.append(summary)
         (self.results / "keyguard-summary.txt").write_text("\n".join(self.summaries) + "\n", encoding="utf-8")
@@ -90,17 +138,26 @@ class LockScreenTest:
 
     def activate_admin(self):
         activated = self.ui.shell("dpm", "set-active-admin", ADMIN, timeout=35, check=False)
-        active = self.ui.shell("dpm", "is-admin-active", ADMIN, timeout=35, check=False)
         policy = self.ui.shell("dumpsys", "device_policy", timeout=35, check=False)
+        policy_text = policy.stdout + policy.stderr
         text = (
             "set-active-admin:\n" + activated.stdout + activated.stderr
-            + "\nis-admin-active:\n" + active.stdout + active.stderr
-            + "\ndevice_policy:\n" + policy.stdout + policy.stderr
+            + "\ndevice_policy:\n" + policy_text
         )
         (self.results / "device-admin.txt").write_text(text, encoding="utf-8")
-        if "true" not in active.stdout.lower():
-            raise AssertionError("Device admin did not become active; see device-admin.txt")
-        self.ui.record("Device admin is active for the explicit user-initiated lock test")
+        enabled = re.search(
+            r"Enabled Device Admins[^\n]*:\n(.*?)(?=\n\s*mPasswordOwner|\Z)",
+            policy_text,
+            re.DOTALL,
+        )
+        enabled_text = enabled.group(1) if enabled else ""
+        admin_active = (
+            "org.uijl.lockchess/.lock.LockDeviceAdminReceiver:" in enabled_text
+            and re.search(r"\bforce-lock\b", enabled_text) is not None
+        )
+        if not admin_active:
+            raise AssertionError("Device admin with force-lock is absent from Enabled Device Admins; see device-admin.txt")
+        self.ui.record("Device admin with force-lock is confirmed in dumpsys device_policy")
 
     def run(self):
         self.activate_admin()
