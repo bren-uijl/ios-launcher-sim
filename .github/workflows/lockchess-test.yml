@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      LOCKCHESS_REF: d39b854762c770ab3ceccb280585e6bfcbd3da62
+      LOCKCHESS_REF: 96a5e4e103b4cfebf2222878e20b9c6b8bf47e22
       GRADLE_VERSION: 9.7.1
       BUILD_TOOLS_VERSION: 37.0.0
     steps:
@@ -91,6 +91,15 @@ jobs:
           sha256sum LockChess.apk | tee test-results/apk-sha256.txt
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --verbose --print-certs LockChess.apk | tee test-results/apk-signature.txt
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump permissions LockChess.apk | tee test-results/apk-permissions.txt
+          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump xmltree LockChess.apk AndroidManifest.xml > test-results/apk-manifest.txt
+          grep -q 'android.permission.WAKE_LOCK' test-results/apk-permissions.txt
+          grep -q 'android.accessibilityservice.AccessibilityService' test-results/apk-manifest.txt
+          grep -q 'android.permission.BIND_ACCESSIBILITY_SERVICE' test-results/apk-manifest.txt
+          grep -q 'org.uijl.lockchess.overlay.LockChessOverlayService' test-results/apk-manifest.txt
+          if grep -q 'android.permission.SYSTEM_ALERT_WINDOW' test-results/apk-permissions.txt; then
+            echo 'Forbidden ordinary application-overlay permission found' >&2
+            exit 1
+          fi
           if grep -q 'android.permission.INTERNET' test-results/apk-permissions.txt; then
             echo 'Forbidden INTERNET permission found' >&2
             exit 1
@@ -180,7 +189,7 @@ jobs:
       - name: Run offline UI regression tests
         run: python3 lockchess_ui_test.py --serial localhost:5555 --results test-results
 
-      - name: Run lock-screen emulator tests
+      - name: Run accessibility-overlay emulator tests
         run: python3 lockchess_lock_test.py --serial localhost:5555 --results test-results/lock-screen
 
       - name: Collect emulator diagnostics

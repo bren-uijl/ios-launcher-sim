@@ -10,6 +10,10 @@ from lockchess_ui_test import LockChessUI
 
 ACTIVITY = "org.uijl.lockchess/.ui.MainActivity"
 ADMIN = "org.uijl.lockchess/org.uijl.lockchess.lock.LockDeviceAdminReceiver"
+SERVICE = "org.uijl.lockchess/org.uijl.lockchess.overlay.LockChessOverlayService"
+SERVICE_SHORT = "org.uijl.lockchess/.overlay.LockChessOverlayService"
+OVERLAY_TITLE = "LockChess overlay"
+WINDOW_START = re.compile(r"(?m)^\s*Window #\d+ Window\{[^\n]*\}:\s*$")
 
 
 def last_bool(text, key):
@@ -20,6 +24,64 @@ def last_bool(text, key):
 def last_token(text, key):
     values = re.findall(r"\b" + re.escape(key) + r"\s*=\s*([A-Za-z0-9_]+)", text)
     return values[-1] if values else None
+
+
+def window_blocks(text):
+    matches = list(WINDOW_START.finditer(text))
+    return [
+        text[match.start():(matches[index + 1].start() if index + 1 < len(matches) else len(text))]
+        for index, match in enumerate(matches)
+    ]
+
+
+def overlay_status(window_text):
+    title_blocks = [block for block in window_blocks(window_text) if OVERLAY_TITLE in block.splitlines()[0]]
+    candidates = []
+    for block in title_blocks:
+        package = re.search(r"\bpackage=org\.uijl\.lockchess\b", block)
+        accessibility_type = (
+            re.search(r"\bty=(?:ACCESSIBILITY_OVERLAY|2032)\b", block)
+            or re.search(r"\btype=(?:TYPE_ACCESSIBILITY_OVERLAY|2032)\b", block)
+        )
+        if package and accessibility_type:
+            candidates.append(block)
+    visible = any(
+        re.search(r"\bmHasSurface=true\b", block)
+        and re.search(r"\bisReadyForDisplay\(\)=true\b", block)
+        and re.search(r"\bSurface:\s*shown=true\b", block)
+        and re.search(r"\bisOnScreen=true\b", block)
+        and re.search(r"\bisVisible=true\b", block)
+        for block in candidates
+    )
+    focused = any(
+        re.search(r"\bmCurrentFocus=Window\{[^\n]*" + re.escape(OVERLAY_TITLE), window_text)
+        for _ in [0]
+    )
+    return {
+        "overlay_title_present": bool(title_blocks),
+        "overlay_present": bool(candidates),
+        "overlay_visible": visible,
+        "overlay_focused": focused,
+        "overlay_blocks": candidates,
+        "overlay_title_blocks": title_blocks,
+    }
+
+
+def validate_locked_and_on(captured):
+    if captured["display_on"] is not True:
+        raise AssertionError("Display is not verifiably ON: " + captured["summary"])
+    if captured["keyguard_locked"] is not True:
+        raise AssertionError("KeyguardController does not verify a locked keyguard: " + captured["summary"])
+    if captured["keyguard_going_away"] is not False:
+        raise AssertionError("Keyguard is going away: " + captured["summary"])
+    if captured["dismissal_requested"] is not False:
+        raise AssertionError("Keyguard dismissal was requested: " + captured["summary"])
+    if captured["keyguard_secure"] is not True:
+        raise AssertionError("The disposable emulator did not have a secure keyguard: " + captured["summary"])
+    if captured["overlay_present"] is not True:
+        raise AssertionError("No LockChess TYPE_ACCESSIBILITY_OVERLAY window was found: " + captured["summary"])
+    if captured["overlay_visible"] is not True:
+        raise AssertionError("The LockChess accessibility overlay is not verifiably visible: " + captured["summary"])
 
 
 class LockScreenTest:
@@ -36,6 +98,8 @@ class LockScreenTest:
             "window": ("dumpsys", "window"),
             "window-policy": ("dumpsys", "window", "policy"),
             "activities": ("dumpsys", "activity", "activities"),
+            "accessibility": ("dumpsys", "accessibility"),
+            "surfaceflinger": ("dumpsys", "SurfaceFlinger", "--list"),
         }
         captured = {}
         for name, arguments in commands.items():
@@ -122,6 +186,14 @@ class LockScreenTest:
             display_on = display_states[-1] == "ON"
         else:
             display_on = suspend_blocker is True
+
+        overlay = overlay_status(window)
+        overlay_file = self.results / f"{label}-overlay-window.txt"
+        blocks = overlay["overlay_title_blocks"]
+        overlay_file.write_text(
+            "\n".join(blocks) if blocks else "No window titled LockChess overlay was found\n",
+            encoding="utf-8",
+        )
         summary = (
             f"{label}: display_on={display_on}, mScreenOn={screen_on}, "
             f"screenState={screen_state}, interactiveState={interactive_state}, "
@@ -131,7 +203,9 @@ class LockScreenTest:
             f"keyguard_locked={locked}, controller_showing={controller_showing}, "
             f"keyguard_going_away={going_away}, dismissal_requested={dismissal_requested}, "
             f"keyguard_occluded={occluded}, delegate_occluded={delegate_occluded}, "
-            f"keyguard_secure={secure}"
+            f"keyguard_secure={secure}, overlay_title={overlay['overlay_title_present']}, "
+            f"overlay_present={overlay['overlay_present']}, overlay_visible={overlay['overlay_visible']}, "
+            f"overlay_focused={overlay['overlay_focused']}"
         )
         self.summaries.append(summary)
         (self.results / "keyguard-summary.txt").write_text("\n".join(self.summaries) + "\n", encoding="utf-8")
@@ -145,27 +219,15 @@ class LockScreenTest:
             "dismissal_requested": dismissal_requested,
             "keyguard_occluded": occluded,
             "keyguard_secure": secure,
+            "overlay_title_present": overlay["overlay_title_present"],
+            "overlay_present": overlay["overlay_present"],
+            "overlay_visible": overlay["overlay_visible"],
+            "overlay_focused": overlay["overlay_focused"],
             "summary": summary,
         }
 
     def assert_locked_and_on(self, captured):
-        if not captured["display_on"]:
-            raise AssertionError("Display is not verifiably ON: " + captured["summary"])
-        if captured["keyguard_locked"] is not True:
-            raise AssertionError("KeyguardController does not verify a locked keyguard: " + captured["summary"])
-        if captured["keyguard_occluded"] is not True:
-            raise AssertionError("MainActivity is not verifiably occluding the locked keyguard: " + captured["summary"])
-        if captured["dismissal_requested"] is not False:
-            raise AssertionError("Keyguard dismissal was requested: " + captured["summary"])
-        if captured["keyguard_secure"] is not True:
-            raise AssertionError("The disposable emulator did not have a secure keyguard: " + captured["summary"])
-
-    def assert_main_activity_resumed(self, captured):
-        lines = captured["activities"].splitlines()
-        if not any("resumed" in line.lower() and "mainactivity" in line.lower() for line in lines):
-            raise AssertionError("MainActivity is not the resumed activity in dumpsys activity activities")
-        if "MainActivity" not in captured["window"]:
-            raise AssertionError("MainActivity is absent from dumpsys window")
+        validate_locked_and_on(captured)
 
     def activate_admin(self):
         activated = self.ui.shell("dpm", "set-active-admin", ADMIN, timeout=35, check=False)
@@ -190,8 +252,51 @@ class LockScreenTest:
             raise AssertionError("Device admin with force-lock is absent from Enabled Device Admins; see device-admin.txt")
         self.ui.record("Device admin with force-lock is confirmed in dumpsys device_policy")
 
+    def enable_accessibility(self):
+        current_result = self.ui.shell("settings", "get", "secure", "enabled_accessibility_services", timeout=25, check=False)
+        current = current_result.stdout.strip()
+        services = [] if current in ("", "null") else [value for value in current.split(":") if value]
+        if SERVICE not in services and SERVICE_SHORT not in services:
+            services.append(SERVICE)
+        enabled_value = ":".join(services)
+        outputs = [
+            "previous enabled_accessibility_services=" + current,
+            "requested enabled_accessibility_services=" + enabled_value,
+        ]
+        for arguments in (
+            ("settings", "put", "secure", "enabled_accessibility_services", enabled_value),
+            ("settings", "put", "secure", "accessibility_enabled", "1"),
+        ):
+            result = self.ui.shell(*arguments, timeout=25, check=False)
+            outputs.append(" ".join(arguments) + "\n" + result.stdout + result.stderr)
+            if result.returncode != 0:
+                (self.results / "accessibility-setup.txt").write_text("\n".join(outputs), encoding="utf-8")
+                raise AssertionError("Could not enable the LockChess accessibility service in secure settings")
+        deadline = time.monotonic() + 20
+        confirmed = ""
+        while time.monotonic() < deadline:
+            enabled = self.ui.shell("settings", "get", "secure", "enabled_accessibility_services", timeout=25, check=False)
+            flag = self.ui.shell("settings", "get", "secure", "accessibility_enabled", timeout=25, check=False)
+            enabled_text = enabled.stdout.strip()
+            flag_text = flag.stdout.strip()
+            if flag_text == "1" and (SERVICE in enabled_text.split(":") or SERVICE_SHORT in enabled_text.split(":")):
+                confirmed = enabled_text
+                break
+            time.sleep(1)
+        accessibility = self.ui.shell("dumpsys", "accessibility", timeout=35, check=False)
+        outputs.extend([
+            "confirmed enabled_accessibility_services=" + confirmed,
+            "accessibility_enabled=" + flag_text,
+            "dumpsys accessibility:\n" + accessibility.stdout + accessibility.stderr,
+        ])
+        (self.results / "accessibility-setup.txt").write_text("\n".join(outputs), encoding="utf-8")
+        if not confirmed:
+            raise AssertionError("The accessibility service did not appear in enabled_accessibility_services")
+        self.ui.record("The LockChess accessibility service component is enabled in the isolated emulator")
+
     def run(self):
         self.activate_admin()
+        self.enable_accessibility()
         self.ui.shell("am", "start", "-W", "-n", ACTIVITY, timeout=40)
         self.ui.wait_text("LockChess", timeout=35)
         self.ui.click_text("Zonder klok")
@@ -205,7 +310,9 @@ class LockScreenTest:
             raise AssertionError("The emulator did not start unlocked: " + before["summary"])
         if before["keyguard_secure"] is not True:
             raise AssertionError("The secure emulator keyguard was not configured: " + before["summary"])
-        self.ui.record("Secure emulator keyguard is configured and the device starts unlocked")
+        if before["overlay_present"]:
+            raise AssertionError("The overlay existed before the explicit Vergrendel action: " + before["summary"])
+        self.ui.record("Secure emulator keyguard starts unlocked and no LockChess overlay exists yet")
 
         self.ui.click_text("Vergrendel")
         first = self.evidence("01-just-locked")
@@ -213,28 +320,25 @@ class LockScreenTest:
         second = self.evidence("02-after-5s")
         self.assert_locked_and_on(first)
         self.assert_locked_and_on(second)
-        self.assert_main_activity_resumed(second)
         self.ui.record("Display stays ON immediately and five seconds after Vergrendel")
-        self.ui.record("Secure keyguard stays locked while MainActivity occludes it and remains resumed")
+        self.ui.record("Secure keyguard stays locked without dismissal while a visible TYPE_ACCESSIBILITY_OVERLAY belongs to LockChess")
 
         self.ui.wait_text("LockChess", timeout=20)
         self.ui.scroll_top()
-        self.ui.dump("03-locked-app")
-        self.ui.screenshot("03-locked-app")
+        self.ui.dump("03-locked-overlay")
+        self.ui.screenshot("03-locked-overlay")
         self.ui.tap_cell(6, 4)
         self.ui.tap_cell(4, 4)
         self.ui.wait_message("Zet gespeeld: e4")
         self.ui.wait_san(["e4"])
         final = self.evidence("04-after-locked-move")
         self.assert_locked_and_on(final)
-        self.assert_main_activity_resumed(final)
-        self.ui.record("A legal move and SAN update work while the secure keyguard remains locked and occluded")
+        self.ui.record("A legal move and SAN update work in the accessibility overlay while the secure keyguard remains locked")
         self.ui.record(
-            "Emulator evidence only; keyguard_secure="
+            "Emulator evidence only for the interactive accessibility overlay; physical-device behavior is not claimed; keyguard_secure="
             + str(final["keyguard_secure"])
-            + "; physical-device behavior is not claimed"
         )
-        self.ui.record("ALL LOCKCHESS LOCK-SCREEN EMULATOR TESTS PASSED")
+        self.ui.record("ALL LOCKCHESS ACCESSIBILITY-OVERLAY EMULATOR TESTS PASSED")
 
 
 def main():
