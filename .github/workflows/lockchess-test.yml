@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      LOCKCHESS_REF: 3505d254ab3e73d1e0ca4759de25d74fff7a3097
+      LOCKCHESS_REF: c05672525de1a6df0f7532ce5b6ea461a8b6f481
       GRADLE_VERSION: 9.7.1
       BUILD_TOOLS_VERSION: 37.0.0
     steps:
