@@ -19,6 +19,8 @@ PACKAGE = "org.uijl.lockchess"
 TEST_RUNNER = "org.uijl.lockchess.test/androidx.test.runner.AndroidJUnitRunner"
 TEST_CLASS = "org.uijl.lockchess.overlay.LockChessOverlayInstrumentedTest"
 OVERLAY_TITLE = "LockChess overlay"
+LOCK_CONFIRMED = "Vergrendeld bevestigd; je vergrendeling blijft actief."
+REMOVED_CONTROLS = {"Overlay toon", "Overlay uit", "Ontgrendel via systeem"}
 WINDOW_START = re.compile(r"(?m)^\s*Window #\d+ Window\{[^\n]*\}:\s*$")
 COMMANDS = {
     "power": ("dumpsys", "power"),
@@ -311,6 +313,22 @@ class LockScreenTest:
                 for node in overlay_nodes
             ):
                 raise AssertionError("The interactive overlay hierarchy has no visible LockChess title")
+        all_texts = self.ui.texts(ui_root)
+        if all_texts.count("Vergrendel") != 1:
+            raise AssertionError("Expected exactly one Vergrendel action in " + label)
+        if not any(
+            node.attrib.get("text") == "Vergrendel" and node.attrib.get("visible") == "true"
+            for node in ui_root.iter("node")
+        ):
+            raise AssertionError("The primary Vergrendel action is not visible in " + label)
+        remaining = REMOVED_CONTROLS.intersection(all_texts)
+        if remaining:
+            raise AssertionError("Redundant lock controls remain in " + label + ": " + repr(remaining))
+        if label != "00-before-lock" and not any(
+            node.attrib.get("text") == LOCK_CONFIRMED and node.attrib.get("visible") == "true"
+            for node in ui_root.iter("node")
+        ):
+            raise AssertionError("The confirmed secure-lock status is not visible in " + label)
         grid = self.ui.board_grid(ui_root)
         if len(grid) != 64:
             raise AssertionError("The saved hierarchy does not contain all 64 board cells")
@@ -464,6 +482,7 @@ class LockScreenTest:
             )
         for marker in (
             "ACTION: fresh game and initial board verified without an overlay",
+            "ACTION: honest secure-lock confirmation visible in the overlay",
             "ACTION: overlay visible immediately and after five seconds",
             "ACTION: legal e4 touch move and SAN verified above the locked keyguard",
         ):

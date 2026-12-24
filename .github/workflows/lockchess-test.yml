@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      LOCKCHESS_REF: 7055829135a8ca99c575ea3ac1687c179dffb4ef
+      LOCKCHESS_REF: 891ac361992a6c31faa731e2a6a9a90eb329e977
       GRADLE_VERSION: 9.7.1
       BUILD_TOOLS_VERSION: 37.0.0
     steps:
@@ -198,11 +198,11 @@ jobs:
           fi
           timeout 60 adb -s localhost:5555 shell am start -W -n org.uijl.lockchess/.ui.MainActivity
 
-      - name: Run accessibility-overlay emulator tests
-        run: python3 lockchess_lock_test.py --serial localhost:5555 --results test-results/lock-screen
-
       - name: Run offline UI regression tests
         run: python3 lockchess_ui_test.py --serial localhost:5555 --results test-results
+
+      - name: Run accessibility-overlay emulator tests
+        run: python3 lockchess_lock_test.py --serial localhost:5555 --results test-results/lock-screen
 
       - name: Collect emulator diagnostics
         if: always()
