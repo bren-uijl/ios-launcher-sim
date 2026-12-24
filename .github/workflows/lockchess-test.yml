@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      LOCKCHESS_REF: 96a5e4e103b4cfebf2222878e20b9c6b8bf47e22
+      LOCKCHESS_REF: 107288d17b45189c04a5c1dfe8e58495144221e4
       GRADLE_VERSION: 9.7.1
       BUILD_TOOLS_VERSION: 37.0.0
     steps:
@@ -83,19 +83,28 @@ jobs:
           cp gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties "${GITHUB_WORKSPACE}/lockchess-src/gradle/wrapper/"
           cd "${GITHUB_WORKSPACE}/lockchess-src"
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug -PfullPerft=true
+          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest -PfullPerft=true
           cp app/build/outputs/apk/debug/app-debug.apk "${GITHUB_WORKSPACE}/LockChess.apk"
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "${GITHUB_WORKSPACE}/LockChess-overlay-test.apk"
           cd "${GITHUB_WORKSPACE}"
           mkdir -p test-results
           echo "${LOCKCHESS_REF}" > test-results/source-commit.txt
-          sha256sum LockChess.apk | tee test-results/apk-sha256.txt
+          sha256sum LockChess.apk LockChess-overlay-test.apk | tee test-results/apk-sha256.txt
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --verbose --print-certs LockChess.apk | tee test-results/apk-signature.txt
+          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --verbose --print-certs LockChess-overlay-test.apk | tee test-results/androidtest-signature.txt
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump permissions LockChess.apk | tee test-results/apk-permissions.txt
+          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump permissions LockChess-overlay-test.apk | tee test-results/androidtest-permissions.txt
           "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump xmltree LockChess.apk AndroidManifest.xml > test-results/apk-manifest.txt
+          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/aapt" dump xmltree LockChess-overlay-test.apk AndroidManifest.xml > test-results/androidtest-manifest.txt
           grep -q 'android.permission.WAKE_LOCK' test-results/apk-permissions.txt
           grep -q 'android.accessibilityservice.AccessibilityService' test-results/apk-manifest.txt
           grep -q 'android.permission.BIND_ACCESSIBILITY_SERVICE' test-results/apk-manifest.txt
           grep -q 'org.uijl.lockchess.overlay.LockChessOverlayService' test-results/apk-manifest.txt
+          grep -q 'androidx.test.runner.AndroidJUnitRunner' test-results/androidtest-manifest.txt
+          if grep -Eq 'android.permission.(INTERNET|SYSTEM_ALERT_WINDOW)|android.permission.(ACCESS|CHANGE)_.*NETWORK|android.permission.CHANGE_WIFI_STATE' test-results/androidtest-permissions.txt; then
+            echo 'Forbidden permission found in the androidTest APK' >&2
+            exit 1
+          fi
           if grep -q 'android.permission.SYSTEM_ALERT_WINDOW' test-results/apk-permissions.txt; then
             echo 'Forbidden ordinary application-overlay permission found' >&2
             exit 1
@@ -177,7 +186,9 @@ jobs:
           timeout 20 adb -s localhost:5555 shell settings put global transition_animation_scale 0
           timeout 20 adb -s localhost:5555 shell settings put global animator_duration_scale 0
           timeout 300 adb -s localhost:5555 install -r -g LockChess.apk
+          timeout 300 adb -s localhost:5555 install -r -g LockChess-overlay-test.apk
           timeout 30 adb -s localhost:5555 shell dumpsys package org.uijl.lockchess > test-results/package.txt
+          timeout 30 adb -s localhost:5555 shell dumpsys package org.uijl.lockchess.test > test-results/androidtest-package.txt
           grep -q 'versionName=0.1.0' test-results/package.txt
           grep -q 'versionCode=1' test-results/package.txt
           if grep -Eq 'android.permission.INTERNET|android.permission.(ACCESS|CHANGE)_.*NETWORK|android.permission.CHANGE_WIFI_STATE' test-results/package.txt; then

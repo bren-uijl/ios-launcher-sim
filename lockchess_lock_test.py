@@ -1,19 +1,34 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import re
+import struct
 import sys
 import time
 import traceback
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from lockchess_ui_test import LockChessUI
+from lockchess_ui_test import LockChessUI, bounds, center, contains_piece, node_text
 
 ACTIVITY = "org.uijl.lockchess/.ui.MainActivity"
 ADMIN = "org.uijl.lockchess/org.uijl.lockchess.lock.LockDeviceAdminReceiver"
 SERVICE = "org.uijl.lockchess/org.uijl.lockchess.overlay.LockChessOverlayService"
 SERVICE_SHORT = "org.uijl.lockchess/.overlay.LockChessOverlayService"
+PACKAGE = "org.uijl.lockchess"
+TEST_RUNNER = "org.uijl.lockchess.test/androidx.test.runner.AndroidJUnitRunner"
+TEST_CLASS = "org.uijl.lockchess.overlay.LockChessOverlayInstrumentedTest"
 OVERLAY_TITLE = "LockChess overlay"
 WINDOW_START = re.compile(r"(?m)^\s*Window #\d+ Window\{[^\n]*\}:\s*$")
+COMMANDS = {
+    "power": ("dumpsys", "power"),
+    "display": ("dumpsys", "display"),
+    "window": ("dumpsys", "window"),
+    "window-policy": ("dumpsys", "window", "policy"),
+    "activities": ("dumpsys", "activity", "activities"),
+    "accessibility": ("dumpsys", "accessibility"),
+    "surfaceflinger": ("dumpsys", "SurfaceFlinger", "--list"),
+}
 
 
 def last_bool(text, key):
@@ -90,28 +105,10 @@ class LockScreenTest:
         self.results = Path(results)
         self.results.mkdir(parents=True, exist_ok=True)
         self.summaries = []
+        self.screenshot_hashes = {}
+        self.instrumentation_returncode = None
 
-    def evidence(self, label):
-        commands = {
-            "power": ("dumpsys", "power"),
-            "display": ("dumpsys", "display"),
-            "window": ("dumpsys", "window"),
-            "window-policy": ("dumpsys", "window", "policy"),
-            "activities": ("dumpsys", "activity", "activities"),
-            "accessibility": ("dumpsys", "accessibility"),
-            "surfaceflinger": ("dumpsys", "SurfaceFlinger", "--list"),
-        }
-        captured = {}
-        for name, arguments in commands.items():
-            result = self.ui.shell(*arguments, timeout=35, check=False)
-            text = result.stdout + result.stderr
-            captured[name] = text
-            (self.results / f"{label}-{name}.txt").write_text(text, encoding="utf-8")
-        try:
-            self.ui.screenshot(label)
-        except Exception as error:
-            (self.results / f"{label}-screenshot-error.txt").write_text(str(error), encoding="utf-8")
-
+    def interpret(self, captured, label):
         policy = captured["window-policy"] + "\n" + captured["window"] + "\n" + captured["activities"]
         power = captured["power"]
         display = captured["display"]
@@ -226,6 +223,114 @@ class LockScreenTest:
             "summary": summary,
         }
 
+    def evidence(self, label):
+        """Capture diagnostics without uiautomator, which suppresses the service."""
+        captured = {}
+        for name, arguments in COMMANDS.items():
+            result = self.ui.shell(*arguments, timeout=35, check=False)
+            text = result.stdout + result.stderr
+            captured[name] = text
+            (self.results / f"{label}-{name}.txt").write_text(text, encoding="utf-8")
+        try:
+            self.ui.screenshot(label)
+        except Exception as error:
+            (self.results / f"{label}-screenshot-error.txt").write_text(str(error), encoding="utf-8")
+        return self.interpret(captured, label)
+
+    def validate_saved(self, label):
+        captured = {}
+        for name in COMMANDS:
+            path = self.results / f"{label}-{name}.txt"
+            if not path.is_file():
+                raise AssertionError("Missing independently pulled evidence file: " + str(path))
+            captured[name] = path.read_text(encoding="utf-8", errors="replace")
+        interpreted = self.interpret(captured, label)
+        self.validate_saved_ui(label)
+        surface_has_overlay = "LockChess overlay" in captured["surfaceflinger"]
+        if label == "00-before-lock" and surface_has_overlay:
+            raise AssertionError("SurfaceFlinger contained LockChess before the explicit lock action")
+        if label != "00-before-lock" and not surface_has_overlay:
+            raise AssertionError("SurfaceFlinger has no LockChess overlay layer for " + label)
+        png = (self.results / f"{label}.png").read_bytes()
+        self.screenshot_hashes[label] = hashlib.sha256(png).hexdigest()
+        return interpreted
+
+    def assert_saved_piece(self, root, row, column, expected, description):
+        grid = self.ui.board_grid(root)
+        cell = grid[row * 8 + column]
+        found = []
+        for node in self.ui.nodes(root):
+            text = node_text(node)
+            node_box = bounds(node)
+            if (
+                not text
+                or not contains_piece(text)
+                or node_box is None
+                or node.attrib.get("visible") != "true"
+            ):
+                continue
+            x, y = center(node_box)
+            if cell[0] <= x <= cell[2] and cell[1] <= y <= cell[3]:
+                found.append(text)
+        if expected and not found:
+            raise AssertionError("Expected a saved chess piece at " + description)
+        if not expected and found:
+            raise AssertionError("Expected a saved empty cell at " + description + ": " + repr(found))
+
+    def validate_saved_ui(self, label):
+        xml_path = self.results / f"{label}.xml"
+        png_path = self.results / f"{label}.png"
+        if not xml_path.is_file() or not png_path.is_file():
+            raise AssertionError("Missing pulled UI XML or screenshot for " + label)
+        root = ET.parse(xml_path).getroot()
+        windows = list(root.iter("window"))
+        overlays = [
+            window for window in windows
+            if window.attrib.get("type") == "4"
+            and window.attrib.get("title") == OVERLAY_TITLE
+            and window.attrib.get("package") == PACKAGE
+        ]
+        if label == "00-before-lock":
+            if overlays:
+                raise AssertionError("The interactive window list contained an overlay before Vergrendel")
+            app_activities = [
+                window for window in windows
+                if window.attrib.get("type") == "1" and window.attrib.get("package") == PACKAGE
+            ]
+            if len(app_activities) != 1:
+                raise AssertionError("Expected exactly one interactive LockChess Activity before Vergrendel")
+            ui_root = app_activities[0]
+        else:
+            if len(overlays) != 1:
+                raise AssertionError("Expected exactly one interactive titled LockChess overlay in " + label)
+            ui_root = overlays[0]
+            overlay_nodes = list(ui_root.iter("node"))
+            if not any(
+                "LockChess" in node.attrib.get("text", "")
+                and node.attrib.get("visible") == "true"
+                for node in overlay_nodes
+            ):
+                raise AssertionError("The interactive overlay hierarchy has no visible LockChess title")
+        grid = self.ui.board_grid(ui_root)
+        if len(grid) != 64:
+            raise AssertionError("The saved hierarchy does not contain all 64 board cells")
+        if label == "04-after-locked-move":
+            self.assert_saved_piece(ui_root, 3, 3, True, "saved e4 after automatic black flip")
+            self.assert_saved_piece(ui_root, 1, 3, False, "saved old e2 after automatic black flip")
+            if not self.ui.san_matches(ui_root, ["e4"]):
+                raise AssertionError("The saved interactive hierarchy has no SAN e4")
+            if not any("Zet gespeeld: e4" in value for value in self.ui.texts(ui_root)):
+                raise AssertionError("The saved interactive hierarchy has no honest e4 status")
+        else:
+            self.assert_saved_piece(ui_root, 6, 4, True, "saved initial e2 in " + label)
+            self.assert_saved_piece(ui_root, 4, 4, False, "saved initial e4 in " + label)
+        png = png_path.read_bytes()
+        if len(png) < 1_000 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+            raise AssertionError("Invalid PNG screenshot for " + label)
+        width, height = struct.unpack(">II", png[16:24])
+        if (width, height) != (self.ui.width, self.ui.height):
+            raise AssertionError("Unexpected screenshot dimensions for " + label + ": " + repr((width, height)))
+
     def assert_locked_and_on(self, captured):
         validate_locked_and_on(captured)
 
@@ -294,18 +399,78 @@ class LockScreenTest:
             raise AssertionError("The accessibility service did not appear in enabled_accessibility_services")
         self.ui.record("The LockChess accessibility service component is enabled in the isolated emulator")
 
+    def run_instrumentation(self):
+        result = self.ui.run(
+            [
+                "shell", "am", "instrument", "-w", "-r",
+                "-e", "class", TEST_CLASS,
+                TEST_RUNNER,
+            ],
+            timeout=240,
+            check=False,
+        )
+        self.instrumentation_returncode = result.returncode
+        output = result.stdout + result.stderr
+        (self.results / "instrumentation.txt").write_text(output, encoding="utf-8")
+        print(output, flush=True)
+
+    def pull_evidence(self):
+        manifest = self.ui.run(
+            ["exec-out", "run-as", PACKAGE, "cat", "files/lock-screen/manifest.txt"],
+            timeout=30,
+            check=False,
+        )
+        manifest_text = manifest.stdout + manifest.stderr
+        (self.results / "pull-manifest-result.txt").write_text(manifest_text, encoding="utf-8")
+        if manifest.returncode != 0:
+            raise AssertionError("Could not read the instrumentation evidence manifest: " + manifest_text)
+        names = [value.strip() for value in manifest.stdout.splitlines() if value.strip()]
+        if not names:
+            raise AssertionError("The instrumentation evidence manifest is empty")
+        failures = []
+        warnings = []
+        for name in names:
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+                raise AssertionError("Unsafe evidence filename: " + repr(name))
+            result = self.ui.run(
+                ["exec-out", "run-as", PACKAGE, "cat", "files/lock-screen/" + name],
+                timeout=40,
+                check=False,
+                text=False,
+            )
+            if result.returncode != 0:
+                failures.append(name + ": " + result.stderr.decode("utf-8", "replace"))
+                continue
+            (self.results / name).write_bytes(result.stdout)
+            if result.stderr:
+                warnings.append(name + " stderr: " + result.stderr.decode("utf-8", "replace"))
+        (self.results / "pull-stderr.txt").write_text("\n".join(failures + warnings), encoding="utf-8")
+        if failures:
+            raise AssertionError("Could not pull all instrumentation evidence: " + repr(failures))
+
     def run(self):
         self.activate_admin()
         self.enable_accessibility()
         self.ui.shell("am", "start", "-W", "-n", ACTIVITY, timeout=40)
-        self.ui.wait_text("LockChess", timeout=35)
-        self.ui.click_text("Zonder klok")
-        self.ui.wait_message("Nieuw spel gestart")
-        self.ui.scroll_top()
-        self.ui.assert_piece(6, 4, True, "e2 before explicit lock")
-        self.ui.assert_piece(4, 4, False, "e4 before explicit lock")
-        self.ui.dump("00-before-lock")
-        before = self.evidence("00-before-lock")
+        self.run_instrumentation()
+        self.pull_evidence()
+        actions_path = self.results / "instrumentation-results.txt"
+        actions = actions_path.read_text(encoding="utf-8") if actions_path.is_file() else ""
+        if self.instrumentation_returncode != 0 or "ACTION COMPLETE" not in actions:
+            failure = (self.results / "failure.txt").read_text(encoding="utf-8", errors="replace") if (self.results / "failure.txt").is_file() else ""
+            raise AssertionError(
+                "Instrumentation did not complete all actions; returncode="
+                + str(self.instrumentation_returncode) + "\n" + actions + "\n" + failure
+            )
+        for marker in (
+            "ACTION: fresh game and initial board verified without an overlay",
+            "ACTION: overlay visible immediately and after five seconds",
+            "ACTION: legal e4 touch move and SAN verified above the locked keyguard",
+        ):
+            if marker not in actions:
+                raise AssertionError("Missing instrumentation action marker: " + marker)
+
+        before = self.validate_saved("00-before-lock")
         if before["keyguard_locked"] is not False:
             raise AssertionError("The emulator did not start unlocked: " + before["summary"])
         if before["keyguard_secure"] is not True:
@@ -314,26 +479,25 @@ class LockScreenTest:
             raise AssertionError("The overlay existed before the explicit Vergrendel action: " + before["summary"])
         self.ui.record("Secure emulator keyguard starts unlocked and no LockChess overlay exists yet")
 
-        self.ui.click_text("Vergrendel")
-        first = self.evidence("01-just-locked")
-        time.sleep(5)
-        second = self.evidence("02-after-5s")
+        first = self.validate_saved("01-just-locked")
+        second = self.validate_saved("02-after-5s")
         self.assert_locked_and_on(first)
         self.assert_locked_and_on(second)
         self.ui.record("Display stays ON immediately and five seconds after Vergrendel")
         self.ui.record("Secure keyguard stays locked without dismissal while a visible TYPE_ACCESSIBILITY_OVERLAY belongs to LockChess")
 
-        self.ui.wait_text("LockChess", timeout=20)
-        self.ui.scroll_top()
-        self.ui.dump("03-locked-overlay")
-        self.ui.screenshot("03-locked-overlay")
-        self.ui.tap_cell(6, 4)
-        self.ui.tap_cell(4, 4)
-        self.ui.wait_message("Zet gespeeld: e4")
-        self.ui.wait_san(["e4"])
-        final = self.evidence("04-after-locked-move")
+        final = self.validate_saved("04-after-locked-move")
         self.assert_locked_and_on(final)
-        self.ui.record("A legal move and SAN update work in the accessibility overlay while the secure keyguard remains locked")
+        if self.screenshot_hashes["00-before-lock"] == self.screenshot_hashes["01-just-locked"]:
+            raise AssertionError("Locking did not change the screenshot")
+        if self.screenshot_hashes["04-after-locked-move"] in {
+            self.screenshot_hashes["01-just-locked"],
+            self.screenshot_hashes["02-after-5s"],
+        }:
+            raise AssertionError("The legal locked move did not change the screenshot")
+        hash_lines = [f"{label} {digest}" for label, digest in self.screenshot_hashes.items()]
+        (self.results / "screenshot-hashes.txt").write_text("\n".join(hash_lines) + "\n", encoding="utf-8")
+        self.ui.record("A legal touch-driven move and SAN update work in the accessibility overlay while the secure keyguard remains locked")
         self.ui.record(
             "Emulator evidence only for the interactive accessibility overlay; physical-device behavior is not claimed; keyguard_secure="
             + str(final["keyguard_secure"])
@@ -354,7 +518,6 @@ def main():
         (test.results / "failure.txt").write_text(failure, encoding="utf-8")
         try:
             test.evidence("99-failure")
-            test.ui.dump("99-failure-ui")
         except Exception:
             pass
         print(failure, file=sys.stderr)
