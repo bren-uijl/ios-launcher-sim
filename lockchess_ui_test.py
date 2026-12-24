@@ -286,10 +286,25 @@ class LockChessUI:
         return True
 
     def wait_san(self, expected, unexpected=()):
-        return self.wait_for(
-            lambda root: self.san_matches(root, expected, unexpected),
-            "SAN " + repr(expected) + " without " + repr(unexpected),
-        )
+        description = "SAN " + repr(expected) + " without " + repr(unexpected) + " after scrolling it into view"
+        last_error = None
+        # SAN sits below the board. The added lock status can move it just
+        # outside the Activity viewport, so use real user swipes to reveal it.
+        self.scroll_top()
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            try:
+                root = self.dump()
+                if self.san_matches(root, expected, unexpected):
+                    return root
+            except Exception as error:
+                last_error = error
+            self.swipe(toward_bottom=True)
+        if self.latest_root is not None:
+            (self.results / "wait-failure.xml").write_text(
+                ET.tostring(self.latest_root, encoding="unicode"), encoding="utf-8"
+            )
+        raise AssertionError("Timed out waiting for " + description + ": " + str(last_error))
 
     def control_enabled(self, candidate, parent):
         current = candidate
@@ -315,6 +330,9 @@ class LockChessUI:
         self.tap_cell(4, 4)
         self.wait_message("Zet gespeeld: e4")
         self.wait_san(["e4"])
+        self.dump("03-e4-san")
+        self.screenshot("03-e4-san")
+        self.scroll_top()
         self.screenshot("03-e4")
         self.assert_piece(3, 3, True, "e4 after automatic black flip")
         self.assert_piece(1, 3, False, "old e2 after automatic black flip")
