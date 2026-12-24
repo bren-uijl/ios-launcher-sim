@@ -286,7 +286,8 @@ class LockChessUI:
         return True
 
     def wait_san(self, expected, unexpected=()):
-        description = "SAN " + repr(expected) + " without " + repr(unexpected) + " after scrolling it into view"
+        state = "SAN " + repr(expected) + " without " + repr(unexpected) if expected else "visible empty SAN list"
+        description = state + " after scrolling it into view"
         last_error = None
         # SAN sits below the board. The added lock status can move it just
         # outside the Activity viewport, so use real user swipes to reveal it.
@@ -295,7 +296,11 @@ class LockChessUI:
         while time.monotonic() < deadline:
             try:
                 root = self.dump()
-                if self.san_matches(root, expected, unexpected):
+                if expected:
+                    matches = self.san_matches(root, expected, unexpected)
+                else:
+                    matches = "Nog geen zetten" in self.texts(root) and not self.san_text(root)
+                if matches:
                     return root
             except Exception as error:
                 last_error = error
@@ -340,7 +345,7 @@ class LockChessUI:
 
         self.click_text("Zet terug")
         self.wait_message("Laatste halve zet teruggezet")
-        self.wait_text("Nog geen zetten")
+        self.wait_san([])
         self.scroll_top()
         self.assert_piece(6, 4, True, "e2 restored by undo")
         self.assert_piece(4, 4, False, "e4 cleared by undo")
@@ -368,7 +373,7 @@ class LockChessUI:
 
         self.click_text("Zet terug")
         self.wait_message("Laatste halve zet teruggezet")
-        self.wait_text("Nog geen zetten")
+        self.wait_san([])
         self.click_text("1 min")
         self.wait_message("Nieuw spel gestart")
         time.sleep(3.2)
