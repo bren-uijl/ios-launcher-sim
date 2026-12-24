@@ -469,6 +469,11 @@ class LockScreenTest:
         ):
             if marker not in actions:
                 raise AssertionError("Missing instrumentation action marker: " + marker)
+        rebind_path = self.results / "accessibility-rebind.txt"
+        rebind = rebind_path.read_text(encoding="utf-8", errors="replace") if rebind_path.is_file() else ""
+        if SERVICE not in rebind or "Bound services:{Service[label=LockChess-overlay" not in rebind:
+            raise AssertionError("No independent evidence that the accessibility service re-bound after instrumentation start")
+        self.ui.record("The enabled LockChess accessibility service verifiably re-bound after instrumentation force-stopped the package")
 
         before = self.validate_saved("00-before-lock")
         if before["keyguard_locked"] is not False:
@@ -515,9 +520,9 @@ def main():
         test.run()
     except Exception:
         failure = traceback.format_exc()
-        (test.results / "failure.txt").write_text(failure, encoding="utf-8")
+        (test.results / "validator-failure.txt").write_text(failure, encoding="utf-8")
         try:
-            test.evidence("99-failure")
+            test.evidence("99-validator-failure")
         except Exception:
             pass
         print(failure, file=sys.stderr)

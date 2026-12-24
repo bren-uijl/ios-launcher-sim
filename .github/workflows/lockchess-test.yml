@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      LOCKCHESS_REF: 107288d17b45189c04a5c1dfe8e58495144221e4
+      LOCKCHESS_REF: 7055829135a8ca99c575ea3ac1687c179dffb4ef
       GRADLE_VERSION: 9.7.1
       BUILD_TOOLS_VERSION: 37.0.0
     steps:
@@ -100,6 +100,7 @@ jobs:
           grep -q 'android.accessibilityservice.AccessibilityService' test-results/apk-manifest.txt
           grep -q 'android.permission.BIND_ACCESSIBILITY_SERVICE' test-results/apk-manifest.txt
           grep -q 'org.uijl.lockchess.overlay.LockChessOverlayService' test-results/apk-manifest.txt
+          grep -q 'android:canRetrieveWindowContent="false"' lockchess-src/app/src/main/res/xml/accessibility_service_config.xml
           grep -q 'androidx.test.runner.AndroidJUnitRunner' test-results/androidtest-manifest.txt
           if grep -Eq 'android.permission.(INTERNET|SYSTEM_ALERT_WINDOW)|android.permission.(ACCESS|CHANGE)_.*NETWORK|android.permission.CHANGE_WIFI_STATE' test-results/androidtest-permissions.txt; then
             echo 'Forbidden permission found in the androidTest APK' >&2
@@ -197,11 +198,11 @@ jobs:
           fi
           timeout 60 adb -s localhost:5555 shell am start -W -n org.uijl.lockchess/.ui.MainActivity
 
-      - name: Run offline UI regression tests
-        run: python3 lockchess_ui_test.py --serial localhost:5555 --results test-results
-
       - name: Run accessibility-overlay emulator tests
         run: python3 lockchess_lock_test.py --serial localhost:5555 --results test-results/lock-screen
+
+      - name: Run offline UI regression tests
+        run: python3 lockchess_ui_test.py --serial localhost:5555 --results test-results
 
       - name: Collect emulator diagnostics
         if: always()
